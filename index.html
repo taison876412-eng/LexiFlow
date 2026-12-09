@@ -476,6 +476,9 @@
       renderSourcesDrawer();
       populateSourceDatalist();
       renderApp();
+
+      // 由 repo 自動匯入詞句檔（第一次開 App 先做，之後唔再重複）
+      autoImportFromRepo();
     }
 
     function saveCards() {
@@ -491,6 +494,70 @@
         localStorage.setItem(STORAGE_KEY_SOURCES, JSON.stringify(state.sources));
       } catch (e) {
         console.error(e);
+      }
+    }
+
+    // ==========================================
+    // 3b. 自動匯入：由 repo 讀 lexiflow-cards-import.json
+    //    第一次開 App 自動匯入一次，之後唔再重複 fetch；
+    //    手動「批次匯入」框保持原樣，隨時可用。
+    //    去重：以小寫 word 對比現有卡片，之前手動匯入過
+    //    嗰批唔會重複加入。
+    // ==========================================
+    const AUTOIMPORT_KEY = "lexiflow_autoimport_v1";
+    const AUTOIMPORT_URL = "./lexiflow-cards-import.json";
+
+    async function autoImportFromRepo() {
+      try {
+        if (localStorage.getItem(AUTOIMPORT_KEY)) return; // 已經處理過
+        const res = await fetch(AUTOIMPORT_URL);
+        if (!res.ok) return; // 檔案未上載／離線：靜靜略過
+        const data = await res.json();
+        if (!Array.isArray(data) || !data.length) return;
+
+        const validCategories = ["旅遊", "生活", "財商", "日常會話"];
+        const existing = new Set(
+          state.cards.map(c => (c.word || "").trim().toLowerCase()).filter(Boolean)
+        );
+
+        let addedCount = 0;
+        data.forEach((item, idx) => {
+          const word = (item.word || item.name || "").trim();
+          if (!word) return;
+          if (existing.has(word.toLowerCase())) return; // 已有，唔重複加
+          const sentence = (item.sentence || "").trim();
+          const meaning = (item.meaning || item.focus || "").trim();
+          const cat = validCategories.includes(item.category) ? item.category : "日常會話";
+          const source = (item.source || "批次匯入").trim();
+
+          state.cards.unshift({
+            id: "card-auto-" + Date.now() + "-" + idx,
+            word,
+            category: cat,
+            sentence: sentence || `Practice using "${word}" in a daily sentence.`,
+            meaning: meaning || "（待補充中文釋義）",
+            source,
+            status: item.status === "mastered" ? "mastered" : "review",
+            createdAt: Date.now() + idx
+          });
+          existing.add(word.toLowerCase());
+          addedCount++;
+        });
+
+        // 無論加咗幾多（就算 0，即係之前手動匯入過），都標記已處理，唔再重複 fetch
+        localStorage.setItem(AUTOIMPORT_KEY, JSON.stringify({
+          imported: addedCount,
+          total: data.length,
+          at: new Date().toISOString()
+        }));
+        if (addedCount > 0) {
+          saveCards();
+          renderSourcesDrawer();
+          renderApp();
+          showToast(`已自動匯入 ${addedCount} 條英語詞句！`);
+        }
+      } catch (e) {
+        console.warn("自動匯入略過：", e);
       }
     }
 
